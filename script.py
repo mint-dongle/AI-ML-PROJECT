@@ -1,39 +1,85 @@
-#importing necessarry libraries
-import streamlit as st
-import pandas as pd
-import numpy as np
+"""Streamlit app: predict primary energy consumption per capita.
+
+Run `python train.py` first to generate the model artifact, then:
+    streamlit run script.py
+"""
+
 import joblib
-from datetime import datetime
+import streamlit as st
 
-# load the trained model and scaler
-model = joblib.load('energy_consumption_model.pkl')
-scaler = joblib.load('scaler.pkl')
+from energy_model import FEATURES, MODEL_PATH, build_input_frame
 
-st.title('Energy Consumption Forcasting App')
-st.markdown('Enter the required details to predict the energy consumption')
+st.set_page_config(page_title="Energy Consumption Prediction", page_icon="⚡")
+st.title("⚡ Energy Consumption Prediction")
+st.markdown(
+    "Predict **primary energy consumption per capita (kWh/person)** from "
+    "country-level indicators, using a Random Forest model trained on the "
+    "Global Data on Sustainable Energy dataset (2000–2020). "
+    "The defaults below are India's 2019 values from that dataset — "
+    "change them and press Predict."
+)
 
-# user inputs
-gdp_input = st.number_input('Enter the GDP value', min_value=0.0, format="%.4f")
-electricity_input = st.number_input('Enter the Access to electricity (% of population);', min_value=0.0, format="%.2f")
-clean_fuels_input = st.number_input('Enter the Access to clean fuels for cooking:', min_value=0.0, format="%.1f")
-fossil_fuel_input = st.number_input('Enter the Electricity from fossil fuels (TWh):', min_value=0.0, format="%.2f")
-nuclear_input = st.number_input('Enter the Electricity from nuclear (TWh):', min_value=0.0, format="%.2f")
-renewables_input = st.number_input('Enter the Electricity from renewables (TWh):', min_value=0.0, format="%.2f")
 
-if st.button('Predict Energy Consumption'):
-    input_data = pd.DataFrame({
-        'gdp_per_capita': [gdp_input],
-        'Access to electricity (% of population)': [electricity_input],
-        'Access to clean fuels for cooking': [clean_fuels_input],
-        'Electricity from fossil fuels (TWh)': [fossil_fuel_input],
-        'Electricity from nuclear (TWh)': [nuclear_input],
-        'Electricity from renewables (TWh)': [renewables_input]
-    })
+@st.cache_resource
+def load_model():
+    return joblib.load(MODEL_PATH)
 
-    # scale the input data
-    input_data_scaled = scaler.transform(input_data)
 
-    # make prediction
-    prediction = model.predict(input_data_scaled)
+if not MODEL_PATH.exists():
+    st.error(
+        "Model file not found at `models/energy_consumption_model.pkl`. "
+        "Train it first by running `python train.py` from the repo root, "
+        "then restart this app."
+    )
+    st.stop()
 
-    st.success(f'The predicted Energy Consumption is: {prediction[0]:.4f} kWh')
+model = load_model()
+
+# Defaults: India, 2019, from the training dataset.
+values = {}
+values["gdp_per_capita"] = st.number_input(
+    "GDP per capita (US $)", min_value=0.0, value=2100.75, format="%.2f"
+)
+values["Access to electricity (% of population)"] = st.number_input(
+    "Access to electricity (% of population)",
+    min_value=0.0,
+    max_value=100.0,
+    value=97.31,
+    format="%.2f",
+)
+values["Access to clean fuels for cooking"] = st.number_input(
+    "Access to clean fuels for cooking (% of population)",
+    min_value=0.0,
+    max_value=100.0,
+    value=63.9,
+    format="%.1f",
+)
+values["Electricity from fossil fuels (TWh)"] = st.number_input(
+    "Electricity from fossil fuels (TWh)",
+    min_value=0.0,
+    value=1273.59,
+    format="%.2f",
+)
+values["Electricity from nuclear (TWh)"] = st.number_input(
+    "Electricity from nuclear (TWh)", min_value=0.0, value=45.16, format="%.2f"
+)
+values["Electricity from renewables (TWh)"] = st.number_input(
+    "Electricity from renewables (TWh)",
+    min_value=0.0,
+    value=303.16,
+    format="%.2f",
+)
+
+if st.button("Predict Energy Consumption", type="primary"):
+    # The saved pipeline includes the imputer fitted during training, so raw
+    # feature values go straight in — no separate scaling step.
+    input_data = build_input_frame({feature: values[feature] for feature in FEATURES})
+    prediction = model.predict(input_data)[0]
+    st.success(
+        f"Predicted primary energy consumption: **{prediction:,.0f} kWh/person**"
+    )
+    st.caption(
+        "Demo prediction from a model with held-out R² ≈ 0.94 on 2000–2020 "
+        "country data. It is an estimate for exploration, not an official "
+        "forecast."
+    )
